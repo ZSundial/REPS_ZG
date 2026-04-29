@@ -4,7 +4,7 @@ import java.nio.file.{Path, Paths}
 import java.time.{Instant, LocalDate, ZoneOffset}
 
 import reps.analysis.Statistics
-import reps.domain.{Alert, AppError, EnergyReading, EnergySource, TimePeriod}
+import reps.domain.{Alert, AppError, EnergyReading, EnergySource, PlantControlState, TimePeriod}
 
 object CliHelpers {
 
@@ -111,6 +111,49 @@ Midrange: ${midrange}"""
         Left(AppError.ValidationError(
           field = "period",
           expected = "1/2/3/4 or hourly/daily/weekly/monthly",
+          actual = other
+        ))
+    }
+
+
+  def formatControlState(state: PlantControlState): String =
+    s"""Current control state:
+Solar panel mode: ${state.solarMode}
+Wind turbine mode: ${state.windMode}
+Hydro plant mode: ${state.hydroMode}"""
+
+  def parseSolarMode(input: String): Either[AppError, String] =
+    input.trim.toLowerCase match {
+      case "1" | "tracking" => Right("Tracking")
+      case "2" | "fixed" => Right("Fixed")
+      case other =>
+        Left(AppError.ValidationError(
+          field = "solar mode",
+          expected = "1/2 or tracking/fixed",
+          actual = other
+        ))
+    }
+
+  def parseWindMode(input: String): Either[AppError, String] =
+    input.trim.toLowerCase match {
+      case "1" | "normal" => Right("Normal")
+      case "2" | "maintenance" => Right("Maintenance")
+      case other =>
+        Left(AppError.ValidationError(
+          field = "wind mode",
+          expected = "1/2 or normal/maintenance",
+          actual = other
+        ))
+    }
+
+  def parseHydroMode(input: String): Either[AppError, String] =
+    input.trim.toLowerCase match {
+      case "1" | "active" => Right("Active")
+      case "2" | "standby" => Right("Standby")
+      case other =>
+        Left(AppError.ValidationError(
+          field = "hydro mode",
+          expected = "1/2 or active/standby",
           actual = other
         ))
     }

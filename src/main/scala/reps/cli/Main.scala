@@ -1,3 +1,8 @@
+// Group members:
+// Zhiyu Wang
+// Zeyu Li
+// Deyao Sun
+
 package reps.cli
 
 import scala.annotation.tailrec
@@ -6,7 +11,7 @@ import scala.io.StdIn.readLine
 import reps.alerts.AlertEngine
 import reps.analysis.{Filters, Sorting, Statistics}
 import reps.api.FingridClient
-import reps.domain.{AppError, EnergyReading}
+import reps.domain.{AppError, EnergyReading, PlantControlState}
 import reps.domain.Validation
 import reps.repo.CsvRepository
 
@@ -16,11 +21,10 @@ import reps.repo.CsvRepository
 object Main {
 
   def start(): Unit =
-    loop(Seq.empty)
-
+    loop(Seq.empty, PlantControlState())
 
   @tailrec
-  private def loop(currentData: Seq[EnergyReading]): Unit = {
+  private def loop(currentData: Seq[EnergyReading], controlState: PlantControlState): Unit = {
     println(
       """
         |Renewable Energy Plant System
@@ -30,31 +34,38 @@ object Main {
         |4. Show current dataset summary
         |5. Statistics and analysis
         |6. Run alerts
+        |7. Show current control state
+        |8. Control plant
         |0. Exit
-        |Choose an option:
         |""".stripMargin
     )
 
     Option(readLine()).map(_.trim).getOrElse("0") match {
-      case "1" => loop(fetchData())
-      case "2" => loop(loadCsv())
+      case "1" => loop(fetchData(), controlState)
+      case "2" => loop(loadCsv(), controlState)
       case "3" =>
         saveCsv(currentData)
-        loop(currentData)
+        loop(currentData, controlState)
       case "4" =>
         println(CliHelpers.datasetSummary(currentData))
-        loop(currentData)
+        loop(currentData, controlState)
       case "5" =>
         runAnalysis(currentData)
-        loop(currentData)
+        loop(currentData, controlState)
       case "6" =>
         runAlerts(currentData)
-        loop(currentData)
+        loop(currentData, controlState)
+      case "7" =>
+        println(CliHelpers.formatControlState(controlState))
+        loop(currentData, controlState)
+      case "8" =>
+        val updatedState = runControl(controlState)
+        loop(currentData, updatedState)
       case "0" =>
         println("Goodbye.")
-      case _   =>
+      case _ =>
         println("Invalid menu option.")
-        loop(currentData)
+        loop(currentData, controlState)
     }
   }
 
@@ -76,7 +87,7 @@ object Main {
       case Right(readings) =>
         println(CliHelpers.datasetSummary(readings))
         readings
-      case Left(error)    =>
+      case Left(error) =>
         println(error.message)
         Seq.empty
     }
@@ -89,7 +100,7 @@ object Main {
         val sorted = Sorting.sortByField(_.timestamp)(readings)
         println(CliHelpers.datasetSummary(sorted))
         sorted
-      case Left(error)    =>
+      case Left(error) =>
         println(error.message)
         Seq.empty
     }
@@ -97,18 +108,23 @@ object Main {
 
   private def saveCsv(currentData: Seq[EnergyReading]): Unit =
     CliHelpers.requireData(currentData) match {
-      case Left(error)      => println(error.message)
-      case Right(readings)  =>
+      case Left(error) =>
+        println(error.message)
+      case Right(readings) =>
         val path = CliHelpers.parsePath(readLine("Save CSV path: "))
         CsvRepository.write(readings, path) match {
-          case Right(_)    => println(s"Saved to ${path}")
-          case Left(error) => println(error.message)
+          case Right(_) =>
+            println(s"Saved to ${path}")
+          case Left(error) =>
+            println(error.message)
         }
     }
 
   private def runAnalysis(currentData: Seq[EnergyReading]): Unit =
     CliHelpers.requireData(currentData) match {
-      case Left(error)     => println(error.message)
+      case Left(error) =>
+        println(error.message)
+
       case Right(readings) =>
         println(
           """
@@ -123,14 +139,17 @@ object Main {
         readLine().trim match {
           case "5.1" =>
             println(CliHelpers.formatStats(readings))
+
           case "5.2" =>
             Validation.parseDate(readLine("Date (DD/MM/YYYY): ")) match {
               case Right(date) =>
                 val matches = Filters.searchByDate(date)(readings)
                 if (matches.isEmpty) println("No available data for the selected date")
                 else println(matches.map(CliHelpers.formatReading).mkString("\n"))
-              case Left(error) => println(error.message)
+              case Left(error) =>
+                println(error.message)
             }
+
           case "5.3" =>
             println("Period: 1=Hourly, 2=Daily, 3=Weekly, 4=Monthly")
             CliHelpers.parsePeriod(readLine().trim) match {
@@ -141,8 +160,10 @@ object Main {
                   s"${instant} | count=${bucket.size} | mean=${avg}"
                 }
                 println(lines.mkString("\n"))
-              case Left(error) => println(error.message)
+              case Left(error) =>
+                println(error.message)
             }
+
           case "5.4" =>
             println("Sort field: 1=timestamp, 2=value")
             val field = readLine().trim
@@ -153,11 +174,12 @@ object Main {
               case ("1", "2") => Sorting.sortByField(_.timestamp)(readings)(using Ordering[java.time.Instant].reverse)
               case ("2", "1") => Sorting.sortByField(_.value)(readings)
               case ("2", "2") => Sorting.sortByField(_.value)(readings)(using Ordering[Double].reverse)
-              case _            =>
+              case _ =>
                 println("Invalid sort option.")
                 readings
             }
             println(sorted.map(CliHelpers.formatReading).mkString("\n"))
+
           case _ =>
             println("Invalid analysis option.")
         }
@@ -165,7 +187,9 @@ object Main {
 
   private def runAlerts(currentData: Seq[EnergyReading]): Unit =
     CliHelpers.requireData(currentData) match {
-      case Left(error)     => println(error.message)
+      case Left(error) =>
+        println(error.message)
+
       case Right(readings) =>
         val result = for {
           threshold <- Validation.parseNumeric(readLine("Low-output threshold: "), "threshold")
@@ -177,8 +201,67 @@ object Main {
           case Right(alerts) =>
             if (alerts.isEmpty) println("No alerts detected.")
             else println(alerts.map(CliHelpers.formatAlert).mkString("\n"))
-          case Left(error)  =>
+          case Left(error) =>
             println(error.message)
         }
     }
+
+  private def runControl(currentState: PlantControlState): PlantControlState = {
+    println(
+      """
+        |Control plant
+        |1. Set solar panel mode
+        |2. Set wind turbine mode
+        |3. Set hydro plant mode
+        |4. Show current control state
+        |Choose a control option:
+        |""".stripMargin
+    )
+
+    readLine().trim match {
+      case "1" =>
+        println("Solar mode: 1=Tracking, 2=Fixed")
+        CliHelpers.parseSolarMode(readLine().trim) match {
+          case Right(mode) =>
+            val updated = currentState.copy(solarMode = mode)
+            println(s"Solar mode updated to ${mode}")
+            updated
+          case Left(error) =>
+            println(error.message)
+            currentState
+        }
+
+      case "2" =>
+        println("Wind mode: 1=Normal, 2=Maintenance")
+        CliHelpers.parseWindMode(readLine().trim) match {
+          case Right(mode) =>
+            val updated = currentState.copy(windMode = mode)
+            println(s"Wind mode updated to ${mode}")
+            updated
+          case Left(error) =>
+            println(error.message)
+            currentState
+        }
+
+      case "3" =>
+        println("Hydro mode: 1=Active, 2=Standby")
+        CliHelpers.parseHydroMode(readLine().trim) match {
+          case Right(mode) =>
+            val updated = currentState.copy(hydroMode = mode)
+            println(s"Hydro mode updated to ${mode}")
+            updated
+          case Left(error) =>
+            println(error.message)
+            currentState
+        }
+
+      case "4" =>
+        println(CliHelpers.formatControlState(currentState))
+        currentState
+
+      case _ =>
+        println("Invalid control option.")
+        currentState
+    }
+  }
 }
